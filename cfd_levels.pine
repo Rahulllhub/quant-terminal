@@ -1,0 +1,33 @@
+//@version=6
+indicator("Quant Terminal 2.1 | CFD ranges", overlay=true)
+asset = input.string("Gold", "Instrument", options=["Gold", "Nasdaq"])
+volSymbol = asset == "Gold" ? "CBOE:GVZ" : "CBOE:VXN"
+manualIV = input.float(0, "Manual annual IV % (0 = proxy)", minval=0)
+showW = input.bool(true, "Weekly")
+showM = input.bool(true, "Monthly")
+vd = request.security(volSymbol, "D", close[1], lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+vw = request.security(volSymbol, "W", close[1], lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+vm = request.security(volSymbol, "M", close[1], lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+od = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahead_on)
+ow = request.security(syminfo.tickerid, "W", open, lookahead=barmerge.lookahead_on)
+om = request.security(syminfo.tickerid, "M", open, lookahead=barmerge.lookahead_on)
+var float d = na
+var float w = na
+var float m = na
+if timeframe.change("D") or barstate.isfirst
+    d := (manualIV > 0 ? manualIV : vd)/100
+if timeframe.change("W") or barstate.isfirst
+    w := (manualIV > 0 ? manualIV : vw)/100
+if timeframe.change("M") or barstate.isfirst
+    m := (manualIV > 0 ? manualIV : vm)/100
+band(float p, float v, float days, float z) =>
+    p * math.exp(-0.5*v*v*days/365 + z*v*math.sqrt(days/365))
+col = input.color(color.gray, "Line colour")
+plot(band(od,d,1,1), "D +1σ", col, 2, plot.style_stepline)
+plot(band(od,d,1,-1), "D -1σ", col, 2, plot.style_stepline)
+plot(band(od,d,1,2), "D +2σ", color.new(col,40), 1, plot.style_stepline)
+plot(band(od,d,1,-2), "D -2σ", color.new(col,40), 1, plot.style_stepline)
+plot(showW ? band(ow,w,7,1) : na, "W +1σ", col, 1, plot.style_stepline)
+plot(showW ? band(ow,w,7,-1) : na, "W -1σ", col, 1, plot.style_stepline)
+plot(showM ? band(om,m,30,1) : na, "M +1σ", color.new(col,25), 2, plot.style_stepline)
+plot(showM ? band(om,m,30,-1) : na, "M -1σ", color.new(col,25), 2, plot.style_stepline)
