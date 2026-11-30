@@ -18,15 +18,35 @@ h1 {font-size:2rem!important;letter-spacing:-.04em;}
 h2,h3 {letter-spacing:-.025em;}
 </style>""",unsafe_allow_html=True)
 st.title('Quant Terminal')
-st.caption('MARKET RESEARCH  /  CFD & FUTURES  /  v2.2')
-@st.cache_data(ttl=840)
+st.caption('MARKET RESEARCH  /  CFD & FUTURES  /  v2.3')
+@st.cache_resource
+def feed_state():
+    import threading
+    return {},threading.RLock()
 def bars(symbol,period='2y',interval='1d'):
+    import time
+    state,lock=feed_state()
+    key=(symbol,period,interval)
+    with lock:
+        old=state.get(key)
+        if old and time.monotonic()<old[0]:
+            if isinstance(old[1],Exception): raise ValueError(str(old[1]))
+            return old[1].copy()
+        try:
+            result=fetch_bars(symbol,period,interval)
+            state[key]=(time.monotonic()+(3600 if interval=='1d' else 900),result)
+            return result.copy()
+        except Exception as e:
+            state[key]=(time.monotonic()+1800,ValueError(str(e)))
+            raise
+def fetch_bars(symbol,period='2y',interval='1d'):
     if symbol in ('DUK:XAUUSD','DUK:NAS100'):
         import requests
         instrument='xauusd' if symbol.endswith('XAUUSD') else 'usatechidxusd'
         end=pd.Timestamp.now(tz='UTC')
         start=end-pd.Timedelta(days=730 if interval=='1d' else 5)
         response=requests.get('https://freeserv.dukascopy.com/2.0/index.php',params={'path':'chart/json3','instrument':instrument,'offer_side':'B','interval':'1DAY' if interval=='1d' else '15MIN','splits':'true','stocks':'true','from':int(start.timestamp()*1000),'to':int(end.timestamp()*1000)},timeout=15)
+        if response.status_code==429: raise ValueError('Dukascopy rate limited (HTTP 429). Automatic retry after cooldown.')
         response.raise_for_status()
         data=response.json()
         if not isinstance(data,list) or not data: raise ValueError('Dukascopy feed unavailable')
