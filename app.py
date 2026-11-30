@@ -8,7 +8,7 @@ from levels import fixed_levels,archive
 from cfd import aligned_basis, shifted_strikes, manual_bars
 st.set_page_config(page_title='GC / NQ Quant Terminal v2.1',layout='wide')
 st.markdown("""<style>
-.block-container {padding-top: 2.5rem; padding-bottom: 2rem; max-width: 1350px;}
+.block-container {padding-top: 4rem; padding-bottom: 2rem; max-width: 1350px;}
 [data-testid="stMetric"] {background:#1a1a1a;border:1px solid #303030;border-radius:12px;padding:14px 16px;}
 [data-testid="stMetricValue"] {font-size:1.65rem;}
 [data-testid="stSidebar"] {border-right:1px solid #303030;}
@@ -26,11 +26,11 @@ def bars(symbol,period='2y',interval='1d'):
         instrument='xauusd' if symbol.endswith('XAUUSD') else 'usatechidxusd'
         end=pd.Timestamp.now(tz='UTC')
         start=end-pd.Timedelta(days=730 if interval=='1d' else 5)
-        response=requests.get('https://freeserv.dukascopy.com/2.0/index.php',params={'path':'chart/json3','instrument':instrument.upper(),'offer_side':'B','interval':'1DAY' if interval=='1d' else '15MIN','splits':'true','stocks':'true','from':int(start.timestamp()*1000),'to':int(end.timestamp()*1000)},timeout=15)
+        response=requests.get('https://freeserv.dukascopy.com/2.0/index.php',params={'path':'chart/json3','instrument':instrument,'offer_side':'B','interval':'1DAY' if interval=='1d' else '15MIN','splits':'true','stocks':'true','from':int(start.timestamp()*1000),'to':int(end.timestamp()*1000)},timeout=15)
         response.raise_for_status()
         data=response.json()
         if not isinstance(data,list) or not data: raise ValueError('Dukascopy feed unavailable')
-        d=pd.DataFrame([row[:5] for row in data],columns=['time','Open','High','Low','Close'])
+        d=pd.DataFrame([[row[0],row[1],row[3],row[4],row[2]] for row in data],columns=['time','Open','High','Low','Close'])
         d.index=pd.to_datetime(d.pop('time'),unit='ms',utc=True)
         d=d.apply(pd.to_numeric,errors='coerce').dropna()
         if d.empty or not (d.Close>0).all(): raise ValueError('Invalid Dukascopy bars')
@@ -112,7 +112,7 @@ def dashboard():
         try:
             q=bars(proxy,'5d','15m').Close.dropna(); cfd_quote=float(q.iloc[-1]); source=proxy; notes.append('Unmatched reference quote: '+str(q.index[-1]))
         except Exception: pass
-    if manual_price>0: cfd_quote=manual_price; source='Manual broker quote'
+    if manual_price>0: cfd_quote=manual_price; source='Manual broker quote (not used for automatic basis)'
     cols=st.columns(4)
     cols[0].metric('XAUUSD' if asset=='Gold' else 'NAS100',f'{cfd_quote:,.2f}' if cfd_quote is not None else '—')
     cols[1].metric('GC futures' if asset=='Gold' else 'NQ futures',f'{f:,.2f}')
@@ -126,6 +126,34 @@ def dashboard():
     with a:
         levels=fixed_levels(symbol,daily,vs)
         st.subheader('Expected ranges')
+        display=levels
+        display_source='Futures reference (not CFD)'
+        if cb is not None:
+            try:
+                import tempfile
+                if manual:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        candidate=fixed_levels('broker:'+asset,cb,vs,db=tmp+'/anchors.db')
+                else:
+                    candidate=fixed_levels('CFD:'+('^NDX' if locals().get('proxy_fallback',False) else proxy),cb,vs)
+                if not candidate.empty:
+                    display=candidate
+                    display_source='Broker CSV' if manual else ('Cash index reference' if locals().get('proxy_fallback',False) else proxy+' reference')
+            except Exception as e: st.caption('Reference levels unavailable: '+str(e))
+        st.caption(display_source+' · Fixed period opening anchors · Terminal ranges, not guaranteed highs/lows')
+        if not display.empty:
+            cards=st.columns(3)
+            for card,horizon in zip(cards,['Daily','Weekly','Monthly']):
+                rows=display[display.Horizon==horizon]
+                with card:
+                    st.markdown('**'+horizon+'**')
+                    if not rows.empty:
+                        st.metric('Opening anchor',f'{rows.Anchor.iloc[0]:,.2f}')
+                        table=rows[['Sigma','Lower','Upper']].copy()
+                        st.dataframe(table,hide_index=True,use_container_width=True,column_config={'Lower':st.column_config.NumberColumn(format='%.2f'),'Upper':st.column_config.NumberColumn(format='%.2f')})
+                        st.caption(str(rows.Period.iloc[0])+' · IV '+f'{rows.IV_pct.iloc[0]:.2f}%')
+                    else: st.caption('Unavailable')
+        else: st.warning('No valid period anchors available.')
         if cb is not None:
             # Uploaded broker anchors are session-local, not shared across visitors.
             import tempfile
